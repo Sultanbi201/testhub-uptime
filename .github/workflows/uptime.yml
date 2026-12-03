@@ -1,0 +1,42 @@
+name: uptime
+
+# Внешняя проверка доступности TestHub: каждые 5 минут (GitHub может запускать с задержкой) открывает страницу входа.
+# Если за три попытки нет ответа 200, запуск завершается ошибкой и GitHub присылает письмо владельцу репозитория.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Адрес для проверки (по умолчанию страница входа TestHub)"
+        required: false
+        default: "https://sfera-system.kz/testhub/login"
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check TestHub
+        env:
+          URL: ${{ github.event.inputs.url || 'https://sfera-system.kz/testhub/login' }}
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$URL" || true)
+            echo "attempt $i: HTTP $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 10
+          done
+          echo "::error::TestHub is unavailable ($URL)"
+          exit 1
+
+      # GitHub отключает расписание в публичных репозиториях через 60 дней без активности; повторное включение сбрасывает счётчик.
+      - name: Keep schedule enabled
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/uptime.yml/enable" || true
